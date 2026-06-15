@@ -1,5 +1,5 @@
 import { calendar, type calendar_v3 } from "@googleapis/calendar";
-import type { JWT } from "google-auth-library";
+import type { OAuth2Client } from "google-auth-library";
 
 export interface EventListParams {
   calendarId?: string;
@@ -67,7 +67,7 @@ export class CalendarClient {
   private readonly cal: calendar_v3.Calendar;
 
   constructor(
-    auth: JWT,
+    auth: OAuth2Client,
     private readonly defaultCalendarId: string,
     private readonly defaultTimeZone: string,
   ) {

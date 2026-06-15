@@ -2,5 +2,7 @@ node_modules/
 dist/
 config.json
 service-account.json
+oauth-credentials.json
+*token*.json
 *.local.json
 .DS_Store

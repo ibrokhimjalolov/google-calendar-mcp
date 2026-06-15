@@ -2,36 +2,48 @@ import { describe, it, expect } from "vitest";
 import { parseConfig, ConfigError } from "../src/config.js";
 
 describe("parseConfig", () => {
-  it("applies defaults for optional fields", () => {
-    const c = parseConfig({
-      serviceAccountKeyFile: "./service-account.json",
-      impersonateSubject: "user@example.com",
-    });
+  it("applies defaults for optional fields (service account)", () => {
+    const c = parseConfig({ serviceAccountKeyFile: "./service-account.json" });
     expect(c.defaultCalendarId).toBe("primary");
     expect(c.defaultTimeZone).toBe("UTC");
     expect(c.readOnly).toBe(false);
+    expect(c.impersonateSubject).toBeUndefined();
   });
 
-  it("keeps explicit values", () => {
+  it("accepts service account with Workspace impersonation", () => {
     const c = parseConfig({
       serviceAccountKeyFile: "/abs/sa.json",
-      impersonateSubject: "u@example.com",
+      impersonateSubject: "user@example.com",
       defaultCalendarId: "team@group.calendar.google.com",
-      defaultTimeZone: "UTC",
       readOnly: true,
     });
-    expect(c.defaultCalendarId).toBe("team@group.calendar.google.com");
-    expect(c.defaultTimeZone).toBe("UTC");
+    expect(c.impersonateSubject).toBe("user@example.com");
     expect(c.readOnly).toBe(true);
   });
 
-  it("allows omitting subject (calendar-sharing model)", () => {
+  it("accepts a user-OAuth config", () => {
     const c = parseConfig({
-      serviceAccountKeyFile: "./sa.json",
+      oauthCredentialsFile: "./oauth-credentials.json",
       defaultCalendarId: "you@gmail.com",
     });
-    expect(c.impersonateSubject).toBeUndefined();
-    expect(c.defaultCalendarId).toBe("you@gmail.com");
+    expect(c.oauthCredentialsFile).toBe("./oauth-credentials.json");
+    expect(c.serviceAccountKeyFile).toBeUndefined();
+  });
+
+  it("rejects setting both auth methods", () => {
+    expect(() =>
+      parseConfig({ serviceAccountKeyFile: "./sa.json", oauthCredentialsFile: "./o.json" }),
+    ).toThrow(ConfigError);
+  });
+
+  it("rejects neither auth method", () => {
+    expect(() => parseConfig({ defaultCalendarId: "you@gmail.com" })).toThrow(ConfigError);
+  });
+
+  it("rejects impersonateSubject without a service account", () => {
+    expect(() =>
+      parseConfig({ oauthCredentialsFile: "./o.json", impersonateSubject: "u@example.com" }),
+    ).toThrow(ConfigError);
   });
 
   it("rejects a non-email subject", () => {
@@ -41,8 +53,6 @@ describe("parseConfig", () => {
   });
 
   it("rejects an empty key file path", () => {
-    expect(() =>
-      parseConfig({ serviceAccountKeyFile: "", impersonateSubject: "u@example.com" }),
-    ).toThrow(ConfigError);
+    expect(() => parseConfig({ serviceAccountKeyFile: "" })).toThrow(ConfigError);
   });
 });

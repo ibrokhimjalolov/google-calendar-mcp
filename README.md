@@ -1,49 +1,57 @@
 # google-calendar-mcp
 
-Local stdio MCP server for Google Calendar, authenticated with a **Google
-service account** (no browser OAuth, no token expiry). Designed for headless /
-always-on MCP clients where an interactive browser OAuth flow isn't possible.
+Local stdio MCP server for Google Calendar. Two auth options, both built for
+headless / always-on MCP clients:
 
-## Why a service account (not user OAuth)
+- **Service account** — fully non-interactive, never expires. Best for Google
+  Workspace calendars (domain-wide delegation) or any calendar shared with the
+  service-account email.
+- **User OAuth** — one-time browser consent, then a stored refresh token is
+  refreshed headlessly forever. The path for personal `@gmail.com` calendars.
 
-User-OAuth servers store tokens that expire every 7 days in Google "Testing"
-mode and need a browser to re-auth — unworkable for a headless daemon. A
-service account is fully non-interactive and never expires.
+## Choosing an auth method
 
-## Two ways to grant access
+| Your calendar | Use | Why |
+| --- | --- | --- |
+| Personal `@gmail.com` | **Mode 3 — user OAuth** | A service account can't impersonate consumer accounts, and a personal calendar shared with a SA usually can't be "accepted" by it. OAuth is the reliable path. |
+| Google Workspace | **Mode 2 — domain-wide delegation** | SA impersonates a domain user. Fully headless, no expiry. |
+| Any calendar shared with the SA | **Mode 1 — calendar sharing** | Works well for Workspace-shared calendars; access by the shared calendar's id, no impersonation. |
 
-**Mode 1 — calendar sharing (works for ANY account, incl. personal `@gmail.com`).**
-The target user shares their calendar with the service-account email; the server
-accesses it directly, **no impersonation**. Leave `impersonateSubject` unset.
+Set **exactly one** of `serviceAccountKeyFile` / `oauthCredentialsFile` in the config.
 
-**Mode 2 — domain-wide delegation (Google Workspace only).**
-The service account impersonates a user in your Workspace domain. Set
-`impersonateSubject`. ⚠️ Personal `@gmail.com` accounts cannot be impersonated —
-attempting it returns `unauthorized_client`.
+## Setup
 
-## One-time Google setup
+All modes: create a GCP project and **enable the Google Calendar API**.
 
-Common to both modes:
+### Modes 1 & 2 — service account
+- Create a **service account**, generate a **JSON key** → save as
+  `service-account.json` here, `chmod 600`. Note its **email** and **Client ID**.
+- **Mode 1 (sharing):** the owner shares the calendar with the service-account
+  email (*Make changes to events*); set `defaultCalendarId` to that calendar's id
+  (often the owner's email); leave `impersonateSubject` unset.
+- **Mode 2 (delegation, Workspace only):** a **Workspace super-admin** authorizes
+  the SA Client ID in *Admin console → Security → Access and data control → API
+  controls → Domain-wide delegation* with **both**
+  `https://www.googleapis.com/auth/calendar` **and** `…/auth/calendar.readonly`
+  (scope matching is exact). Set `impersonateSubject` to the target user.
+  ⚠️ Personal `@gmail.com` can't be impersonated (`unauthorized_client`).
 
-1. Create a GCP project and **enable the Google Calendar API**.
-2. Create a **service account** and generate a **JSON key** → save as
-   `service-account.json` here, `chmod 600`. Note the service account's
-   **email** (`…@….iam.gserviceaccount.com`).
-
-**Mode 1 (sharing):** each user opens Google Calendar → *Settings → [their
-calendar] → Share with specific people or groups* → add the **service-account
-email** with *"Make changes to events"* (or *"See all event details"* for
-read-only). Then set `defaultCalendarId` to that calendar's id (usually the
-owner's email). Leave `impersonateSubject` unset.
-
-**Mode 2 (delegation):** on the service account, **enable domain-wide
-delegation** and copy its numeric **Client ID**. A **Workspace super-admin**
-authorizes that Client ID in *Admin console → Security → Access and data
-control → API controls → Domain-wide delegation* with **both**
-`https://www.googleapis.com/auth/calendar` **and**
-`https://www.googleapis.com/auth/calendar.readonly` (scope matching is exact;
-the smoke script requests the readonly scope). Set `impersonateSubject` to the
-target user. Until this is done every call returns `unauthorized_client`.
+### Mode 3 — user OAuth (personal Gmail)
+1. Configure the **OAuth consent screen** (User type *External*). To avoid the
+   **7-day refresh-token expiry** of "Testing" mode, **publish the app to
+   Production** — calendar is a sensitive scope, so you click past an
+   "unverified app" warning once, but the token then doesn't expire. (Or add
+   yourself as a Test user for short-lived testing.)
+2. Create an **OAuth client ID** of type **Desktop app** → download the JSON →
+   save as `oauth-credentials.json` here. See `config.oauth.example.json`.
+3. Build, then run the one-time consent (opens a browser; choose the target
+   Google account and approve):
+   ```bash
+   npm run build
+   node dist/index.js auth ./config.json    # or: npm run auth -- ./config.json
+   ```
+   The refresh token is saved to `oauthTokenFile` (default
+   `google-calendar-token.json`) and refreshed automatically — no browser again.
 
 ## Install & build
 
@@ -70,11 +78,15 @@ which is what the smoke script checks.
 
 | field                  | meaning                                              |
 | ---------------------- | ---------------------------------------------------- |
-| `serviceAccountKeyFile`| path to the SA JSON key (relative to this config)    |
-| `impersonateSubject`   | **optional**; Workspace user to impersonate (Mode 2 only) |
-| `defaultCalendarId`    | calendar when a tool omits `calendarId`; in Mode 1 set to the shared calendar's id (the owner's email) |
+| `serviceAccountKeyFile`| **(Mode 1/2)** path to the SA JSON key (relative to this config) |
+| `impersonateSubject`   | optional, **Mode 2** only; Workspace user to impersonate |
+| `oauthCredentialsFile` | **(Mode 3)** path to the Desktop-app OAuth client JSON |
+| `oauthTokenFile`       | **(Mode 3)** refresh-token store; default `google-calendar-token.json` |
+| `defaultCalendarId`    | calendar when a tool omits `calendarId`; for a shared/secondary calendar set its id (often the owner's email) |
 | `defaultTimeZone`      | IANA tz for created events / `get_current_time`      |
 | `readOnly`             | `true` → write tools not registered, readonly scope  |
+
+Set **exactly one** of `serviceAccountKeyFile` / `oauthCredentialsFile`.
 
 ## Tools
 

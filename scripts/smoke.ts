@@ -2,26 +2,25 @@
  * Auth smoke test — run BEFORE wiring into MCP:
  *   npm run smoke -- ./config.json
  *
- * Builds the service-account JWT, impersonates the configured subject, and
- * lists calendars + the next 7 days of events (read-only). A `unauthorized_client`
- * error here means domain-wide delegation has NOT been authorized by a Workspace
- * admin for this service account's client ID + scope.
+ * Resolves the configured auth (service account OR user OAuth), lists calendars
+ * + the next 7 days of events. Works for whichever auth method the config uses.
+ *
+ * `unauthorized_client` (service account + impersonateSubject) => domain-wide
+ * delegation isn't authorized. `404 Not Found` => the identity has no access to
+ * defaultCalendarId. OAuth config with no token => run `node dist/index.js auth`.
  */
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname } from "node:path";
 import { loadConfig } from "../src/config.js";
-import { createAuth } from "../src/auth.js";
+import { createCalendarAuth } from "../src/auth.js";
 import { CalendarClient } from "../src/calendar.js";
 
 const configPath = process.argv[2] ?? "./config.json";
 const config = loadConfig(configPath);
-const keyPath = isAbsolute(config.serviceAccountKeyFile)
-  ? config.serviceAccountKeyFile
-  : resolve(dirname(configPath), config.serviceAccountKeyFile);
-
-const auth = createAuth(keyPath, config.impersonateSubject, true);
+const auth = createCalendarAuth(config, dirname(configPath));
 const client = new CalendarClient(auth, config.defaultCalendarId, config.defaultTimeZone);
 
-console.log(`Impersonating: ${config.impersonateSubject}\n`);
+console.log(`Auth: ${config.serviceAccountKeyFile ? "service account" : "user OAuth"}`);
+console.log(`Default calendar: ${config.defaultCalendarId}\n`);
 
 const calendars = await client.listCalendars();
 console.log("Calendars:");

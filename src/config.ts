@@ -1,27 +1,59 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 
-export const configSchema = z.object({
-  // Path to the service-account JSON key file. Resolved relative to the
-  // config file's directory when not absolute.
-  serviceAccountKeyFile: z.string().min(1),
-  // OPTIONAL. Set ONLY for Google Workspace domain-wide delegation: the user
-  // the service account impersonates (every call acts as this user). Leave
-  // unset for the calendar-sharing model — where the target calendar is shared
-  // directly with the service-account email — incl. personal @gmail.com
-  // accounts, which CANNOT be impersonated via domain-wide delegation.
-  impersonateSubject: z.string().email().optional(),
-  // Default calendar when a tool omits calendarId. With impersonation,
-  // "primary" = the impersonated user's calendar. Without impersonation (the
-  // sharing model), set this to the SHARED calendar's id (usually the owner's
-  // email) — "primary" would be the service account's own empty calendar.
-  defaultCalendarId: z.string().min(1).default("primary"),
-  // IANA tz applied to created events / get_current_time when unspecified.
-  defaultTimeZone: z.string().min(1).default("UTC"),
-  // When true, write tools (create/update/delete) are NOT registered and the
-  // narrower calendar.readonly scope is requested.
-  readOnly: z.boolean().default(false),
-});
+export const configSchema = z
+  .object({
+    // --- Auth: set EXACTLY ONE of the two methods below ---
+
+    // Method 1 — service account. Path to the SA JSON key file (relative to
+    // this config). Works headless. For personal @gmail.com calendars the
+    // target calendar must be SHARED with the service-account email (and even
+    // then, consumer accounts often can't grant a SA effective access — use
+    // OAuth instead). For Google Workspace, optionally set impersonateSubject.
+    serviceAccountKeyFile: z.string().min(1).optional(),
+    // OPTIONAL, service-account only: the Workspace user to impersonate via
+    // domain-wide delegation. Not valid for personal @gmail.com accounts.
+    impersonateSubject: z.string().email().optional(),
+
+    // Method 2 — user OAuth (the path for personal @gmail.com accounts). Path
+    // to a Google OAuth client JSON of type "Desktop app" (client id/secret).
+    // Run `node dist/index.js auth <config>` once to grant consent; the refresh
+    // token is stored in oauthTokenFile and refreshed headlessly thereafter.
+    oauthCredentialsFile: z.string().min(1).optional(),
+    // Where the OAuth refresh token is stored (relative to this config).
+    // Defaults to "google-calendar-token.json" next to the config.
+    oauthTokenFile: z.string().min(1).optional(),
+
+    // --- Calendar behavior ---
+    // Default calendar when a tool omits calendarId. For a shared/secondary
+    // calendar set this to its id (often the owner's email). "primary" means
+    // the authenticated identity's own calendar.
+    defaultCalendarId: z.string().min(1).default("primary"),
+    // IANA tz applied to created events / get_current_time when unspecified.
+    defaultTimeZone: z.string().min(1).default("UTC"),
+    // When true, write tools are NOT registered and the calendar.readonly
+    // scope is used. (For OAuth, scope is fixed at auth time — re-run auth if
+    // you flip this from true to false.)
+    readOnly: z.boolean().default(false),
+  })
+  .superRefine((cfg, ctx) => {
+    const hasSa = !!cfg.serviceAccountKeyFile;
+    const hasOauth = !!cfg.oauthCredentialsFile;
+    if (hasSa === hasOauth) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Set exactly one of serviceAccountKeyFile or oauthCredentialsFile.",
+      });
+    }
+    if (cfg.impersonateSubject && !hasSa) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["impersonateSubject"],
+        message:
+          "impersonateSubject is only valid with serviceAccountKeyFile (Workspace domain-wide delegation).",
+      });
+    }
+  });
 
 export type Config = z.infer<typeof configSchema>;
 

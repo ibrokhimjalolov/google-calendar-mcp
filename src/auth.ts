@@ -1,25 +1,27 @@
 import { readFileSync } from "node:fs";
-import { JWT } from "google-auth-library";
-import { ConfigError } from "./config.js";
-
-export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
-export const CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+import { isAbsolute, resolve } from "node:path";
+import { JWT, type OAuth2Client } from "google-auth-library";
+import { ConfigError, type Config } from "./config.js";
+import { createOAuthClient, resolveTokenPath } from "./oauth.js";
+import { scopesFor } from "./scopes.js";
 
 interface ServiceAccountKey {
   client_email?: string;
   private_key?: string;
 }
 
+function rel(baseDir: string, p: string): string {
+  return isAbsolute(p) ? p : resolve(baseDir, p);
+}
+
 /**
- * Build a JWT client for the service account.
+ * Service-account JWT client.
  *
  * - With `subject`: impersonates that user via Google Workspace domain-wide
- *   delegation. The Workspace super-admin must have authorized this service
- *   account's client ID for the requested scope, else `unauthorized_client`.
- *   Personal @gmail.com accounts CANNOT be impersonated this way.
- * - Without `subject`: a plain service-account token. The account only sees
- *   calendars explicitly shared with its email (the calendar-sharing model),
- *   which works for any account type including personal Gmail.
+ *   delegation (super-admin must authorize the SA client ID for the scope,
+ *   else `unauthorized_client`). Personal @gmail.com cannot be impersonated.
+ * - Without `subject`: a plain service-account token; only sees calendars
+ *   explicitly shared with the SA email.
  */
 export function createAuth(keyPath: string, subject: string | undefined, readOnly: boolean): JWT {
   let raw: string;
@@ -42,8 +44,27 @@ export function createAuth(keyPath: string, subject: string | undefined, readOnl
   return new JWT({
     email: key.client_email,
     key: key.private_key,
-    scopes: [readOnly ? CALENDAR_READONLY_SCOPE : CALENDAR_SCOPE],
-    // Only set when impersonating (Workspace DWD); omitted = sharing model.
+    scopes: scopesFor(readOnly),
+    // Only set when impersonating (Workspace DWD); omitted = direct/sharing.
     ...(subject ? { subject } : {}),
   });
+}
+
+/**
+ * Resolve the configured auth method into a ready auth client. JWT (service
+ * account) extends OAuth2Client, so both branches return the same type.
+ */
+export function createCalendarAuth(config: Config, configDir: string): OAuth2Client {
+  if (config.serviceAccountKeyFile) {
+    return createAuth(
+      rel(configDir, config.serviceAccountKeyFile),
+      config.impersonateSubject,
+      config.readOnly,
+    );
+  }
+  // config validation guarantees oauthCredentialsFile is set when no SA key.
+  return createOAuthClient(
+    rel(configDir, config.oauthCredentialsFile!),
+    resolveTokenPath(config, configDir),
+  );
 }

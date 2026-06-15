@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createAuth } from "./auth.js";
+import { createCalendarAuth } from "./auth.js";
 import { CalendarClient } from "./calendar.js";
 import type { Config } from "./config.js";
 
@@ -23,11 +23,11 @@ async function guard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
 }
 
 /**
- * Build the MCP server. `keyPath` is the resolved (absolute) path to the
- * service-account JSON key.
+ * Build the MCP server. `configDir` is the directory of the config file, used
+ * to resolve relative key/credential/token paths.
  */
-export function buildServer(config: Config, keyPath: string): { server: McpServer } {
-  const auth = createAuth(keyPath, config.impersonateSubject, config.readOnly);
+export function buildServer(config: Config, configDir: string): { server: McpServer } {
+  const auth = createCalendarAuth(config, configDir);
   const client = new CalendarClient(auth, config.defaultCalendarId, config.defaultTimeZone);
   const server = new McpServer({ name: "google-calendar-mcp", version: "0.1.0" });
 

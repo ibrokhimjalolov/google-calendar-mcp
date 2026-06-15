@@ -1,0 +1,7 @@
+{
+  "oauthCredentialsFile": "./oauth-credentials.json",
+  "oauthTokenFile": "./google-calendar-token.json",
+  "defaultCalendarId": "primary",
+  "defaultTimeZone": "UTC",
+  "readOnly": false
+}
