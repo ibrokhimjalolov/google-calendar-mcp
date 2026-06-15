@@ -17,10 +17,17 @@ import { CalendarClient } from "../src/calendar.js";
 const configPath = process.argv[2] ?? "./config.json";
 const config = loadConfig(configPath);
 const auth = createCalendarAuth(config, dirname(configPath));
-const client = new CalendarClient(auth, config.defaultCalendarId, config.defaultTimeZone);
+const client = new CalendarClient(auth.client, config.defaultCalendarId, config.defaultTimeZone);
 
 console.log(`Auth: ${config.serviceAccountKeyFile ? "service account" : "user OAuth"}`);
-console.log(`Default calendar: ${config.defaultCalendarId}\n`);
+console.log(`Default calendar: ${config.defaultCalendarId}`);
+if (auth.manager && !auth.manager.isAuthed()) {
+  console.log("\nNot signed in yet. Run the OAuth flow first:");
+  console.log(`  node dist/index.js auth ${JSON.stringify(configPath)}`);
+  console.log("(or, in chat, call the auth_start / auth_complete tools).");
+  process.exit(1);
+}
+console.log("");
 
 const calendars = await client.listCalendars();
 console.log("Calendars:");

@@ -22,14 +22,42 @@ async function guard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
   }
 }
 
+const AUTH_HINT =
+  "Not signed in to Google Calendar (no token, or it expired/was revoked). " +
+  "Call auth_start to get a sign-in link, then auth_complete with the code.";
+
 /**
  * Build the MCP server. `configDir` is the directory of the config file, used
  * to resolve relative key/credential/token paths.
  */
 export function buildServer(config: Config, configDir: string): { server: McpServer } {
   const auth = createCalendarAuth(config, configDir);
-  const client = new CalendarClient(auth, config.defaultCalendarId, config.defaultTimeZone);
+  const { manager } = auth;
+  const client = new CalendarClient(auth.client, config.defaultCalendarId, config.defaultTimeZone);
   const server = new McpServer({ name: "google-calendar-mcp", version: "0.1.0" });
+
+  // Map auth failures (OAuth mode) to the chat-based recovery hint.
+  function mapErr(err: unknown): string {
+    const m = err instanceof Error ? err.message : String(err);
+    if (
+      manager &&
+      /invalid_grant|Token has been expired or revoked|No access, refresh token|No refresh token is set/i.test(m)
+    ) {
+      return `${AUTH_HINT} (underlying error: ${m})`;
+    }
+    return m;
+  }
+
+  // Calendar-tool wrapper: in OAuth mode, short-circuit when not signed in, and
+  // translate expiry/revocation errors into the recovery hint.
+  async function calGuard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+    if (manager && !manager.isAuthed()) return fail(AUTH_HINT);
+    try {
+      return await fn();
+    } catch (err) {
+      return fail(mapErr(err));
+    }
+  }
 
   const calendarIdField = z
     .string()
@@ -40,10 +68,10 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
     "list_calendars",
     {
       title: "List calendars",
-      description: "List calendars the impersonated user can access.",
+      description: "List calendars the authenticated identity can access.",
       inputSchema: {},
     },
-    async () => guard(async () => ok(await client.listCalendars())),
+    async () => calGuard(async () => ok(await client.listCalendars())),
   );
 
   server.registerTool(
@@ -59,7 +87,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
         maxResults: z.number().int().min(1).max(250).default(25),
       },
     },
-    async (a) => guard(async () => ok(await client.listEvents(a))),
+    async (a) => calGuard(async () => ok(await client.listEvents(a))),
   );
 
   server.registerTool(
@@ -75,7 +103,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
         maxResults: z.number().int().min(1).max(250).default(25),
       },
     },
-    async (a) => guard(async () => ok(await client.listEvents(a))),
+    async (a) => calGuard(async () => ok(await client.listEvents(a))),
   );
 
   server.registerTool(
@@ -85,7 +113,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
       description: "Fetch a single event by id.",
       inputSchema: { eventId: z.string(), calendarId: calendarIdField },
     },
-    async ({ eventId, calendarId }) => guard(async () => ok(await client.getEvent(eventId, calendarId))),
+    async ({ eventId, calendarId }) => calGuard(async () => ok(await client.getEvent(eventId, calendarId))),
   );
 
   server.registerTool(
@@ -100,7 +128,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
       },
     },
     async ({ timeMin, timeMax, calendarIds }) =>
-      guard(async () => ok(await client.getFreeBusy(timeMin, timeMax, calendarIds))),
+      calGuard(async () => ok(await client.getFreeBusy(timeMin, timeMax, calendarIds))),
   );
 
   server.registerTool(
@@ -140,7 +168,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
           sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"),
         },
       },
-      async (a) => guard(async () => ok(await client.createEvent(a))),
+      async (a) => calGuard(async () => ok(await client.createEvent(a))),
     );
 
     server.registerTool(
@@ -160,7 +188,7 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
           sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"),
         },
       },
-      async (a) => guard(async () => ok(await client.updateEvent(a))),
+      async (a) => calGuard(async () => ok(await client.updateEvent(a))),
     );
 
     server.registerTool(
@@ -175,7 +203,58 @@ export function buildServer(config: Config, configDir: string): { server: McpSer
         },
       },
       async ({ eventId, calendarId, sendUpdates }) =>
-        guard(async () => ok(await client.deleteEvent(eventId, calendarId, sendUpdates))),
+        calGuard(async () => ok(await client.deleteEvent(eventId, calendarId, sendUpdates))),
+    );
+  }
+
+  // Chat-based sign-in tools (OAuth mode only). Let the agent recover from a
+  // missing/expired token without a terminal or a restart.
+  if (manager) {
+    server.registerTool(
+      "auth_status",
+      {
+        title: "Auth status",
+        description: "Whether Google Calendar sign-in is currently active.",
+        inputSchema: {},
+      },
+      async () => guard(async () => ok({ authenticated: manager.isAuthed() })),
+    );
+
+    server.registerTool(
+      "auth_start",
+      {
+        title: "Start Google sign-in",
+        description:
+          "Get a Google sign-in URL. Use when not signed in or the token expired. Show the URL to the user; after they approve, copy the code (or the full localhost URL the browser is redirected to) and call auth_complete.",
+        inputSchema: {},
+      },
+      async () =>
+        guard(async () => {
+          const url = await manager.start();
+          return ok({
+            url,
+            next:
+              "Open this URL, choose the calendar's Google account, and approve. The browser will then try to open a 'localhost' page that may fail to load — that's expected. Copy the code value (or the whole localhost URL from the address bar) and call auth_complete with it.",
+          });
+        }),
+    );
+
+    server.registerTool(
+      "auth_complete",
+      {
+        title: "Finish Google sign-in",
+        description: "Complete sign-in using the code (or full localhost redirect URL) from auth_start.",
+        inputSchema: {
+          code: z
+            .string()
+            .describe("The authorization code, or the full http://localhost/...?code=... URL"),
+        },
+      },
+      async ({ code }) =>
+        guard(async () => {
+          await manager.submitCode(code);
+          return ok({ authenticated: true, message: "Signed in — Calendar tools are ready." });
+        }),
     );
   }
 

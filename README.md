@@ -94,6 +94,27 @@ Read: `list_calendars`, `list_events`, `search_events`, `get_event`,
 `get_freebusy`, `get_current_time`.
 Write (only when `readOnly: false`): `create_event`, `update_event`,
 `delete_event`.
+Sign-in (OAuth mode only): `auth_status`, `auth_start`, `auth_complete`.
+
+## Re-authentication (chat-based, no terminal)
+
+In OAuth mode the server starts even with **no or expired token**, so a headless
+agent can sign in — or recover when the token expires — entirely through chat,
+with no terminal and no restart:
+
+1. A calendar tool returns *"Not signed in … Call auth_start"* (this also fires
+   when a refresh token expires or is revoked → `invalid_grant`).
+2. `auth_start` → returns a Google sign-in URL. The agent shows it to the user.
+3. The user opens it, approves, and is redirected to a `http://localhost…` page
+   (it may fail to load — that's fine). They copy the `code` value, or the whole
+   localhost URL.
+4. `auth_complete` with that code/URL → the refresh token is saved and applied
+   to the **running** process immediately.
+
+The token then refreshes automatically until it expires/is revoked, at which
+point step 1 repeats. (Publishing the OAuth app to Production avoids the 7-day
+"Testing"-mode refresh-token expiry.) The terminal `node dist/index.js auth`
+command remains for initial/local setup.
 
 ## MCP client configuration
 
