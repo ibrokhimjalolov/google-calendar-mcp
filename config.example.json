@@ -1,0 +1,7 @@
+{
+  "serviceAccountKeyFile": "./service-account.json",
+  "impersonateSubject": "you@your-domain.com",
+  "defaultCalendarId": "primary",
+  "defaultTimeZone": "UTC",
+  "readOnly": false
+}

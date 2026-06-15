@@ -1,0 +1,42 @@
+import { readFileSync } from "node:fs";
+import { JWT } from "google-auth-library";
+import { ConfigError } from "./config.js";
+
+export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
+export const CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+
+interface ServiceAccountKey {
+  client_email?: string;
+  private_key?: string;
+}
+
+/**
+ * Build a JWT client that impersonates `subject` via domain-wide delegation.
+ * The Workspace super-admin must have authorized this service account's client
+ * ID for the requested scope, otherwise calls fail with `unauthorized_client`.
+ */
+export function createAuth(keyPath: string, subject: string, readOnly: boolean): JWT {
+  let raw: string;
+  try {
+    raw = readFileSync(keyPath, "utf8");
+  } catch {
+    throw new ConfigError(`Cannot read service-account key file at "${keyPath}".`);
+  }
+  let key: ServiceAccountKey;
+  try {
+    key = JSON.parse(raw) as ServiceAccountKey;
+  } catch {
+    throw new ConfigError(`Service-account key at "${keyPath}" is not valid JSON.`);
+  }
+  if (!key.client_email || !key.private_key) {
+    throw new ConfigError(
+      `Service-account key at "${keyPath}" is missing client_email/private_key.`,
+    );
+  }
+  return new JWT({
+    email: key.client_email,
+    key: key.private_key,
+    scopes: [readOnly ? CALENDAR_READONLY_SCOPE : CALENDAR_SCOPE],
+    subject,
+  });
+}

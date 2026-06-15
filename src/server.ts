@@ -1,0 +1,183 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { createAuth } from "./auth.js";
+import { CalendarClient } from "./calendar.js";
+import type { Config } from "./config.js";
+
+type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+
+function ok(data: unknown): ToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+}
+
+function fail(message: string): ToolResult {
+  return { content: [{ type: "text", text: message }], isError: true };
+}
+
+async function guard(fn: () => Promise<ToolResult>): Promise<ToolResult> {
+  try {
+    return await fn();
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : "Unexpected error.");
+  }
+}
+
+/**
+ * Build the MCP server. `keyPath` is the resolved (absolute) path to the
+ * service-account JSON key.
+ */
+export function buildServer(config: Config, keyPath: string): { server: McpServer } {
+  const auth = createAuth(keyPath, config.impersonateSubject, config.readOnly);
+  const client = new CalendarClient(auth, config.defaultCalendarId, config.defaultTimeZone);
+  const server = new McpServer({ name: "google-calendar-mcp", version: "0.1.0" });
+
+  const calendarIdField = z
+    .string()
+    .optional()
+    .describe(`Calendar id; omit for default ("${config.defaultCalendarId}").`);
+
+  server.registerTool(
+    "list_calendars",
+    {
+      title: "List calendars",
+      description: "List calendars the impersonated user can access.",
+      inputSchema: {},
+    },
+    async () => guard(async () => ok(await client.listCalendars())),
+  );
+
+  server.registerTool(
+    "list_events",
+    {
+      title: "List events",
+      description: "List events in a time window (expands recurring, ordered by start time).",
+      inputSchema: {
+        calendarId: calendarIdField,
+        timeMin: z.string().optional().describe("ISO 8601 lower bound, e.g. 2026-06-16T00:00:00+05:00"),
+        timeMax: z.string().optional().describe("ISO 8601 upper bound"),
+        q: z.string().optional().describe("Free-text search across event fields"),
+        maxResults: z.number().int().min(1).max(250).default(25),
+      },
+    },
+    async (a) => guard(async () => ok(await client.listEvents(a))),
+  );
+
+  server.registerTool(
+    "search_events",
+    {
+      title: "Search events",
+      description: "Full-text search for events matching a query, optionally within a time window.",
+      inputSchema: {
+        q: z.string().describe("Free-text query"),
+        calendarId: calendarIdField,
+        timeMin: z.string().optional(),
+        timeMax: z.string().optional(),
+        maxResults: z.number().int().min(1).max(250).default(25),
+      },
+    },
+    async (a) => guard(async () => ok(await client.listEvents(a))),
+  );
+
+  server.registerTool(
+    "get_event",
+    {
+      title: "Get event",
+      description: "Fetch a single event by id.",
+      inputSchema: { eventId: z.string(), calendarId: calendarIdField },
+    },
+    async ({ eventId, calendarId }) => guard(async () => ok(await client.getEvent(eventId, calendarId))),
+  );
+
+  server.registerTool(
+    "get_freebusy",
+    {
+      title: "Get free/busy",
+      description: "Return busy intervals for one or more calendars in a window (availability check).",
+      inputSchema: {
+        timeMin: z.string().describe("ISO 8601 start of window"),
+        timeMax: z.string().describe("ISO 8601 end of window"),
+        calendarIds: z.array(z.string()).optional().describe("Defaults to the default calendar"),
+      },
+    },
+    async ({ timeMin, timeMax, calendarIds }) =>
+      guard(async () => ok(await client.getFreeBusy(timeMin, timeMax, calendarIds))),
+  );
+
+  server.registerTool(
+    "get_current_time",
+    {
+      title: "Get current time",
+      description: "Current time as ISO (UTC) plus the configured local time zone — anchor for relative dates.",
+      inputSchema: {},
+    },
+    async () =>
+      guard(async () => {
+        const now = new Date();
+        return ok({
+          iso: now.toISOString(),
+          timeZone: config.defaultTimeZone,
+          local: now.toLocaleString("sv-SE", { timeZone: config.defaultTimeZone }),
+        });
+      }),
+  );
+
+  if (!config.readOnly) {
+    server.registerTool(
+      "create_event",
+      {
+        title: "Create event",
+        description:
+          "Create an event. start/end are ISO 8601 datetimes (timed) or YYYY-MM-DD (all-day).",
+        inputSchema: {
+          summary: z.string(),
+          start: z.string().describe("ISO datetime or YYYY-MM-DD"),
+          end: z.string().describe("ISO datetime or YYYY-MM-DD"),
+          calendarId: calendarIdField,
+          timeZone: z.string().optional().describe(`IANA tz; default "${config.defaultTimeZone}"`),
+          description: z.string().optional(),
+          location: z.string().optional(),
+          attendees: z.array(z.string().email()).optional(),
+          sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"),
+        },
+      },
+      async (a) => guard(async () => ok(await client.createEvent(a))),
+    );
+
+    server.registerTool(
+      "update_event",
+      {
+        title: "Update event",
+        description: "Patch fields on an existing event (only provided fields change).",
+        inputSchema: {
+          eventId: z.string(),
+          calendarId: calendarIdField,
+          summary: z.string().optional(),
+          start: z.string().optional(),
+          end: z.string().optional(),
+          timeZone: z.string().optional(),
+          description: z.string().optional(),
+          location: z.string().optional(),
+          sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"),
+        },
+      },
+      async (a) => guard(async () => ok(await client.updateEvent(a))),
+    );
+
+    server.registerTool(
+      "delete_event",
+      {
+        title: "Delete event",
+        description: "Delete an event by id.",
+        inputSchema: {
+          eventId: z.string(),
+          calendarId: calendarIdField,
+          sendUpdates: z.enum(["all", "externalOnly", "none"]).default("none"),
+        },
+      },
+      async ({ eventId, calendarId, sendUpdates }) =>
+        guard(async () => ok(await client.deleteEvent(eventId, calendarId, sendUpdates))),
+    );
+  }
+
+  return { server };
+}

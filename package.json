@@ -1,0 +1,30 @@
+{
+  "name": "google-calendar-mcp",
+  "version": "0.1.0",
+  "description": "Local stdio MCP server for Google Calendar (service-account + domain-wide delegation)",
+  "type": "module",
+  "bin": { "google-calendar-mcp": "dist/index.js" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@googleapis/calendar": "^9.8.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "google-auth-library": "^9.15.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.2",
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.8"
+  }
+}
