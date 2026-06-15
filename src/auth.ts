@@ -11,11 +11,17 @@ interface ServiceAccountKey {
 }
 
 /**
- * Build a JWT client that impersonates `subject` via domain-wide delegation.
- * The Workspace super-admin must have authorized this service account's client
- * ID for the requested scope, otherwise calls fail with `unauthorized_client`.
+ * Build a JWT client for the service account.
+ *
+ * - With `subject`: impersonates that user via Google Workspace domain-wide
+ *   delegation. The Workspace super-admin must have authorized this service
+ *   account's client ID for the requested scope, else `unauthorized_client`.
+ *   Personal @gmail.com accounts CANNOT be impersonated this way.
+ * - Without `subject`: a plain service-account token. The account only sees
+ *   calendars explicitly shared with its email (the calendar-sharing model),
+ *   which works for any account type including personal Gmail.
  */
-export function createAuth(keyPath: string, subject: string, readOnly: boolean): JWT {
+export function createAuth(keyPath: string, subject: string | undefined, readOnly: boolean): JWT {
   let raw: string;
   try {
     raw = readFileSync(keyPath, "utf8");
@@ -37,6 +43,7 @@ export function createAuth(keyPath: string, subject: string, readOnly: boolean):
     email: key.client_email,
     key: key.private_key,
     scopes: [readOnly ? CALENDAR_READONLY_SCOPE : CALENDAR_SCOPE],
-    subject,
+    // Only set when impersonating (Workspace DWD); omitted = sharing model.
+    ...(subject ? { subject } : {}),
   });
 }

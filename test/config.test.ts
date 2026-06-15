@@ -25,8 +25,13 @@ describe("parseConfig", () => {
     expect(c.readOnly).toBe(true);
   });
 
-  it("rejects a missing subject", () => {
-    expect(() => parseConfig({ serviceAccountKeyFile: "./sa.json" })).toThrow(ConfigError);
+  it("allows omitting subject (calendar-sharing model)", () => {
+    const c = parseConfig({
+      serviceAccountKeyFile: "./sa.json",
+      defaultCalendarId: "you@gmail.com",
+    });
+    expect(c.impersonateSubject).toBeUndefined();
+    expect(c.defaultCalendarId).toBe("you@gmail.com");
   });
 
   it("rejects a non-email subject", () => {

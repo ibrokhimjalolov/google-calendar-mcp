@@ -5,10 +5,16 @@ export const configSchema = z.object({
   // Path to the service-account JSON key file. Resolved relative to the
   // config file's directory when not absolute.
   serviceAccountKeyFile: z.string().min(1),
-  // The Workspace user the service account impersonates via domain-wide
-  // delegation. Every Calendar call acts as this user.
-  impersonateSubject: z.string().email(),
-  // Default calendar when a tool omits calendarId. "primary" = subject's own.
+  // OPTIONAL. Set ONLY for Google Workspace domain-wide delegation: the user
+  // the service account impersonates (every call acts as this user). Leave
+  // unset for the calendar-sharing model — where the target calendar is shared
+  // directly with the service-account email — incl. personal @gmail.com
+  // accounts, which CANNOT be impersonated via domain-wide delegation.
+  impersonateSubject: z.string().email().optional(),
+  // Default calendar when a tool omits calendarId. With impersonation,
+  // "primary" = the impersonated user's calendar. Without impersonation (the
+  // sharing model), set this to the SHARED calendar's id (usually the owner's
+  // email) — "primary" would be the service account's own empty calendar.
   defaultCalendarId: z.string().min(1).default("primary"),
   // IANA tz applied to created events / get_current_time when unspecified.
   defaultTimeZone: z.string().min(1).default("UTC"),

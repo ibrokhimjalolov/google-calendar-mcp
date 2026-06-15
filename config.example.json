@@ -1,7 +1,6 @@
 {
   "serviceAccountKeyFile": "./service-account.json",
-  "impersonateSubject": "you@your-domain.com",
-  "defaultCalendarId": "primary",
+  "defaultCalendarId": "you@gmail.com",
   "defaultTimeZone": "UTC",
   "readOnly": false
 }
