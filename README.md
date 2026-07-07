@@ -50,7 +50,10 @@ All modes: create a GCP project and **enable the Google Calendar API**.
    npm run build
    node dist/index.js auth ./config.json    # or: npm run auth -- ./config.json
    ```
-   The refresh token is saved to `oauthTokenFile` (default
+   After you approve, the browser lands on a `http://localhost` page that fails
+   to load — that's expected (no local server runs). Copy the `code` value from
+   its address bar (or paste the whole URL) back into the terminal prompt. The
+   refresh token is saved to `oauthTokenFile` (default
    `google-calendar-token.json`) and refreshed automatically — no browser again.
 
 ## Install & build
